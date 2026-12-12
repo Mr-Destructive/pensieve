@@ -1,0 +1,501 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #111827;
+  background: #f5f5f5;
+}
+
+.shell {
+  position: fixed;
+  inset: 0;
+}
+
+.canvas-host {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+
+/* --------------------------------------------------------------- overlay */
+
+.rich-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  /* `clip`, not `hidden`. `overflow: hidden` still creates a scroll container,
+     so when a writing block grows past the bottom of the screen and the caret
+     moves into view, the browser scrolls this layer by a few pixels. The CSS
+     top stays correct but every block shifts relative to the canvas, and the
+     drift persists (there is no scrollbar to scroll it back). `clip` clips
+     without a scroll box, so nothing can ever scroll the overlay out of
+     alignment. */
+  overflow: clip;
+}
+
+.rt-block {
+  position: absolute;
+  overflow: visible;
+}
+
+.rt-block[data-active="true"] {
+  pointer-events: auto;
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+/* Scene units inside, scaled by the viewport zoom from the top-left corner.
+   Because the whole subtree is transform-scaled, every px here is a scene px,
+   which keeps height measurement independent of zoom. */
+.rt-inner {
+  position: relative;
+  transform-origin: 0 0;
+}
+
+.rt-editor {
+  position: relative;
+}
+
+.rt-editor .ProseMirror {
+  box-sizing: border-box;
+  min-height: 96px;
+  padding: 16px 18px;
+  outline: none;
+  font-size: 16px;
+  line-height: 1.6;
+  color: #1f2937;
+  white-space: pre-wrap;
+  word-break: break-word;
+  caret-color: #1f2937;
+}
+
+.rt-placeholder {
+  position: absolute;
+  left: 18px;
+  top: 16px;
+  right: 18px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: #9ca3af;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ------------------------------------------------------------ typography */
+
+.rt-editor .ProseMirror h1 {
+  font-size: 1.75em;
+  font-weight: 700;
+  margin: 0.6em 0 0.3em;
+  line-height: 1.25;
+}
+
+.rt-editor .ProseMirror h2 {
+  font-size: 1.4em;
+  font-weight: 700;
+  margin: 0.55em 0 0.3em;
+  line-height: 1.3;
+}
+
+.rt-editor .ProseMirror h3 {
+  font-size: 1.17em;
+  font-weight: 600;
+  margin: 0.5em 0 0.25em;
+  line-height: 1.35;
+}
+
+.rt-editor .ProseMirror h1:first-child,
+.rt-editor .ProseMirror h2:first-child,
+.rt-editor .ProseMirror h3:first-child,
+.rt-editor .ProseMirror p:first-child {
+  margin-top: 0;
+}
+
+.rt-editor .ProseMirror p {
+  margin: 0 0 0.5em;
+}
+
+.rt-editor .ProseMirror p:last-child {
+  margin-bottom: 0;
+}
+
+.rt-editor .ProseMirror ul,
+.rt-editor .ProseMirror ol {
+  margin: 0 0 0.5em;
+  padding-left: 1.4em;
+}
+
+.rt-editor .ProseMirror li {
+  margin: 0.15em 0;
+}
+
+.rt-editor .ProseMirror li p {
+  margin: 0;
+}
+
+.rt-editor .ProseMirror blockquote {
+  margin: 0.5em 0;
+  padding-left: 1em;
+  border-left: 3px solid #e5e7eb;
+  color: #6b7280;
+}
+
+.rt-editor .ProseMirror code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  background: #f3f4f6;
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+
+.rt-editor .ProseMirror pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  background: #f3f4f6;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 0.5em 0;
+  overflow-x: auto;
+}
+
+.rt-editor .ProseMirror pre code {
+  background: none;
+  padding: 0;
+}
+
+.rt-editor .ProseMirror hr {
+  border: none;
+  border-top: 1px solid #e5e7eb;
+  margin: 1em 0;
+}
+
+.rt-editor .ProseMirror a {
+  color: #4f46e5;
+}
+
+/* ------------------------------------------------------------------ chrome */
+
+.topbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(430px, calc(100vw - 28px));
+  pointer-events: none;
+}
+
+.topbar > * {
+  pointer-events: auto;
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  width: fit-content;
+  backdrop-filter: blur(6px);
+}
+
+.brand strong {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+.brand-sub {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn {
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid #e5e7eb;
+  background: rgba(255, 255, 255, 0.92);
+  color: #111827;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.btn:hover {
+  background: #fff;
+  border-color: #d1d5db;
+}
+
+.btn-primary {
+  background: #6366f1;
+  border-color: #6366f1;
+  color: #fff;
+}
+
+.btn-primary:hover {
+  background: #4f46e5;
+  border-color: #4f46e5;
+}
+
+.hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #6b7280;
+  max-width: 340px;
+}
+
+.hint kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  background: #fff;
+  border: 1px solid #d1d5db;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.inspector {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 10;
+  width: 264px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inspector-toggle {
+  align-self: flex-end;
+  font: inherit;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #6b7280;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.inspector-meta {
+  font-size: 11px;
+  color: #9ca3af;
+  text-align: right;
+}
+
+.inspector-body {
+  margin: 0;
+  min-height: 90px;
+  max-height: 45vh;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #374151;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  backdrop-filter: blur(6px);
+}
+
+/* ------------------------------------------------------------------ saved */
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.btn:disabled:hover {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #e5e7eb;
+}
+
+.btn-primary:disabled:hover {
+  background: #6366f1;
+  border-color: #6366f1;
+}
+
+.doc-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.link-chip {
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid #e5e7eb;
+  background: rgba(255, 255, 255, 0.88);
+  color: #374151;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.link-chip:hover {
+  background: #fff;
+  border-color: #d1d5db;
+}
+
+.link-copy {
+  color: #6366f1;
+  font-size: 11px;
+  margin-left: 4px;
+}
+
+.capability,
+.save {
+  font-size: 11.5px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid #e5e7eb;
+  background: rgba(255, 255, 255, 0.88);
+  color: #6b7280;
+  backdrop-filter: blur(6px);
+}
+
+.capability--edit {
+  color: #047857;
+  border-color: #a7f3d0;
+  background: rgba(236, 253, 245, 0.92);
+}
+
+.capability--view {
+  color: #b45309;
+  border-color: #fde68a;
+  background: rgba(255, 251, 235, 0.92);
+}
+
+.save--saved {
+  color: #047857;
+}
+
+.save--saving {
+  color: #6b7280;
+}
+
+.save--error {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: rgba(254, 242, 242, 0.94);
+  max-width: 340px;
+}
+
+/* ------------------------------------------------------------------ gate */
+
+.gate-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(249, 250, 251, 0.86);
+  backdrop-filter: blur(3px);
+}
+
+.gate {
+  width: min(440px, 100%);
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 16px;
+  padding: 26px 26px 22px;
+  box-shadow: 0 12px 40px rgba(17, 24, 39, 0.12);
+}
+
+.gate-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+
+.gate-blurb {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #6b7280;
+}
+
+.gate-field {
+  display: block;
+  margin-bottom: 16px;
+}
+
+.gate-field > span {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #374151;
+  margin-bottom: 6px;
+}
+
+.gate-field input {
+  font: inherit;
+  font-size: 14px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  background: #fff;
+  color: #111827;
+}
+
+.gate-field input:focus {
+  outline: 2px solid #c7d2fe;
+  border-color: #6366f1;
+}
+
+.gate-note,
+.gate-error {
+  display: block;
+  font-style: normal;
+  font-size: 11.5px;
+  line-height: 1.5;
+  margin-top: 6px;
+  color: #6b7280;
+}
+
+.gate-error {
+  color: #b91c1c;
+}
+
+.gate-submit {
+  width: 100%;
+  padding: 11px 12px;
+  font-size: 14px;
+  margin-top: 4px;
+}
+
+.gate-submit:disabled {
+  opacity: 0.6;
+}

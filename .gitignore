@@ -1,0 +1,8 @@
+node_modules
+dist
+.wrangler
+worker/.wrangler
+.dev.vars
+*.db
+*.db-*
+.data
