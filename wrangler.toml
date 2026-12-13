@@ -11,6 +11,11 @@ name = "pensieve"
 main = "worker/src/index.ts"
 compatibility_date = "2025-09-01"
 
+# Custom domain (DNS record and certificate are created by Cloudflare; the
+# zone must be in the same account). Remove or change this if you deploy
+# your own copy.
+routes = [{ pattern = "pensieve.meetgor.com", custom_domain = true }]
+
 [assets]
 directory = "./dist"
 binding = "ASSETS"
