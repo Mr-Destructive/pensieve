@@ -4,7 +4,33 @@ import { DOMParser, Slice, type ResolvedPos } from "@tiptap/pm/model";
 import type { EditorProps } from "@tiptap/pm/view";
 import type { Editor, JSONContent } from "@tiptap/core";
 import { EMPTY_DOC, getMarkdown, looksLikeMarkdown, richtextExtensions } from "./extensions";
+import { fileToDataUrl } from "../editor/images";
 import { toPlainJson } from "../lib/plainJson";
+import { normalizeUrl } from "../lib/embedProviders";
+import { embedAttrsFor } from "../editor/Embed";
+import type { EditorView } from "@tiptap/pm/view";
+
+/**
+ * Pasting a bare link: on an empty line it becomes an embed card (video,
+ * post, bookmark); over selected text it links that text; anywhere else it
+ * stays an ordinary link.
+ */
+function pasteLink(view: EditorView, event: ClipboardEvent, editor: Editor | null): boolean {
+  const text = event.clipboardData?.getData("text/plain")?.trim() ?? "";
+  if (!editor || !/^https?:\/\/\S+$/i.test(text)) return false;
+  const url = normalizeUrl(text);
+  if (!url) return false;
+  const { selection } = view.state;
+  if (!selection.empty) return editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
+  const { $from } = selection;
+  const parent = $from.parent;
+  if (parent.type.name !== "paragraph" || parent.content.size > 0 || $from.depth !== 1) return false;
+  return editor
+    .chain()
+    .focus()
+    .insertContentAt({ from: $from.before(), to: $from.after() }, [{ type: "embed", attrs: embedAttrsFor(url) }, { type: "paragraph" }])
+    .run();
+}
 
 /** Scene-unit minimum content height for a writing block. */
 export const MIN_BLOCK_HEIGHT = 96;
@@ -21,12 +47,18 @@ type Props = {
   onChange: (json: JSONContent, markdown: string) => void;
   onHeight: (sceneHeight: number) => void;
   onExit?: () => void;
+  /** Client point the user clicked to start writing: the caret goes there. */
+  focusAt?: { x: number; y: number } | null;
+  /** The live editor while this block is being written in (for the toolbar). */
+  onActive?: (editor: Editor | null) => void;
+  /** Caret moved: client rect, so the canvas can keep it on screen. */
+  onCaret?: (rect: { top: number; bottom: number; left: number }) => void;
 };
 
-export function RichTextEditor({ doc, seedMarkdown, editable, onChange, onHeight, onExit }: Props) {
+export function RichTextEditor({ doc, seedMarkdown, editable, onChange, onHeight, onExit, focusAt, onActive, onCaret }: Props) {
   // ProseMirror captures these at creation time, so route through a ref.
-  const handlers = useRef({ onChange, onHeight, onExit, doc });
-  handlers.current = { onChange, onHeight, onExit, doc };
+  const handlers = useRef({ onChange, onHeight, onExit, doc, onActive, onCaret, focusAt });
+  handlers.current = { onChange, onHeight, onExit, doc, onActive, onCaret, focusAt };
 
   const editorRef = useRef<Editor | null>(null);
 
@@ -53,6 +85,16 @@ export function RichTextEditor({ doc, seedMarkdown, editable, onChange, onHeight
     measure(editor);
   };
 
+  const caret = (e: Editor) => {
+    if (!e.isEditable || !e.isFocused) return;
+    try {
+      const c = e.view.coordsAtPos(e.state.selection.head);
+      handlers.current.onCaret?.({ top: c.top, bottom: c.bottom, left: c.left });
+    } catch {
+      /* position not rendered yet */
+    }
+  };
+
   const editor = useEditor({
     extensions: richtextExtensions,
     content: initialContent,
@@ -61,7 +103,16 @@ export function RichTextEditor({ doc, seedMarkdown, editable, onChange, onHeight
       setIsEmpty(editor.isEmpty);
       report(editor);
     },
+    onSelectionUpdate: ({ editor }) => caret(editor),
     editorProps: {
+      handlePaste: (view, event) => {
+        const files = [...(event.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+        if (!files.length) return pasteLink(view, event, editorRef.current);
+        void Promise.all(files.map(fileToDataUrl)).then((srcs) => {
+          for (const src of srcs) view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({ src })));
+        });
+        return true;
+      },
       attributes: {
         // Excalidraw's isWritableElement/isInputLike guards only recognise
         // `data-type="wysiwyg"`, textarea and input. Without this attribute
@@ -69,6 +120,7 @@ export function RichTextEditor({ doc, seedMarkdown, editable, onChange, onHeight
         // handlers: R would swap to the rectangle tool, Backspace would
         // delete the selected shape.
         "data-type": "wysiwyg",
+        class: "doc-prose rt-prose",
         spellcheck: "true",
         autocorrect: "on",
       },
@@ -181,8 +233,14 @@ export function RichTextEditor({ doc, seedMarkdown, editable, onChange, onHeight
     if (!editor) return;
     const dom = editor.view.dom;
     const onKeyDown = (event: KeyboardEvent) => {
-      event.stopPropagation();
-      if (event.key === "Escape") {
+      // App shortcuts (search, today, new note, sidebar) must still work
+      // while writing; everything else stays away from Excalidraw.
+      const k = event.key.toLowerCase();
+      const appShortcut =
+        (event.metaKey || event.ctrlKey) && (k === "k" || k === "\\" || (event.shiftKey && (k === "d" || k === "f")) || (event.altKey && k === "n"));
+      if (!appShortcut) event.stopPropagation();
+      // Escape first closes an open "/" or "[[" menu; only then leaves the block.
+      if (event.key === "Escape" && !document.querySelector(".suggest")) {
         event.preventDefault();
         handlers.current.onExit?.();
       }
@@ -195,11 +253,20 @@ export function RichTextEditor({ doc, seedMarkdown, editable, onChange, onHeight
     if (!editor) return;
     editor.setEditable(editable);
     if (editable) {
+      handlers.current.onActive?.(editor);
       const raf = requestAnimationFrame(() => {
-        editor.commands.focus("end");
+        const at = handlers.current.focusAt;
+        const pos = at ? editor.view.posAtCoords({ left: at.x, top: at.y })?.pos : undefined;
+        if (pos !== undefined) {
+          editor.view.dom.focus();
+          editor.commands.setTextSelection(pos);
+        } else editor.commands.focus("end");
         measure(editor);
       });
-      return () => cancelAnimationFrame(raf);
+      return () => {
+        cancelAnimationFrame(raf);
+        handlers.current.onActive?.(null);
+      };
     }
     editor.commands.blur();
   }, [editor, editable]);
@@ -239,7 +306,7 @@ export function RichTextEditor({ doc, seedMarkdown, editable, onChange, onHeight
   return (
     <div className="rt-editor">
       <EditorContent editor={editor} />
-      {isEmpty && <div className="rt-placeholder">Write here, or paste markdown…</div>}
+      {isEmpty && <div className="rt-placeholder">{editable ? "Write… type / for blocks, [[ to link a note" : "Empty text — click to write"}</div>}
     </div>
   );
 }

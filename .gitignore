@@ -6,3 +6,4 @@ worker/.wrangler
 *.db
 *.db-*
 .data
+test-results

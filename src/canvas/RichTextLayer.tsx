@@ -1,4 +1,3 @@
-import { sceneCoordsToViewportCoords } from "@excalidraw/excalidraw";
 import type { AppState } from "@excalidraw/excalidraw/types";
 import { RichTextEditor, MIN_BLOCK_HEIGHT } from "../richtext/RichTextEditor";
 import type { RichTextBlock } from "./richTextBlocks";
@@ -20,6 +19,9 @@ type Props = {
   onContentChange: (id: string, json: any, markdown: string) => void;
   onHeightChange: (id: string, height: number) => void;
   onExit: () => void;
+  focusAt?: { id: string; x: number; y: number } | null;
+  onActive?: (editor: import("@tiptap/core").Editor | null) => void;
+  onCaret?: (rect: { top: number; bottom: number; left: number }) => void;
 };
 
 /**
@@ -29,9 +31,8 @@ type Props = {
  * first -- selection, dragging, marquee and the toolbar all keep working
  * natively. Only the block currently being written to flips to `auto`.
  *
- * Coordinates come from Excalidraw's own exported `sceneCoordsToViewportCoords`
- * (client pixels), minus our host's rect, so they stay correct regardless of
- * how the host is offset in the page.
+ * Positions are computed relative to the host from scroll and zoom, so they
+ * stay right however the host moves in the page.
  */
 export function RichTextLayer({
   blocks,
@@ -42,6 +43,9 @@ export function RichTextLayer({
   onContentChange,
   onHeightChange,
   onExit,
+  focusAt,
+  onActive,
+  onCaret,
 }: Props) {
   if (!viewport || !hostRect || blocks.length === 0) return null;
 
@@ -50,20 +54,20 @@ export function RichTextLayer({
   return (
     <div className="rich-layer">
       {blocks.map((block) => {
-        const { x, y } = sceneCoordsToViewportCoords(
-          { sceneX: block.x, sceneY: block.y },
-          viewport,
-        );
+        // Relative to the host directly (not via Excalidraw's offsets, which can lag).
+        const x = (block.x + viewport.scrollX) * zoom;
+        const y = (block.y + viewport.scrollY) * zoom;
 
         return (
           <div
             key={block.id}
             data-rt-block=""
+            data-rt-id={block.id}
             data-active={block.id === activeId ? "true" : "false"}
             className="rt-block"
             style={{
-              left: x - hostRect.left,
-              top: y - hostRect.top,
+              left: x,
+              top: y,
               width: block.width * zoom,
               height: Math.max(block.height, MIN_BLOCK_HEIGHT) * zoom,
             }}
@@ -79,6 +83,9 @@ export function RichTextLayer({
                 onChange={(json, markdown) => onContentChange(block.id, json, markdown)}
                 onHeight={(height) => onHeightChange(block.id, height)}
                 onExit={onExit}
+                focusAt={focusAt && focusAt.id === block.id ? focusAt : null}
+                onActive={block.id === activeId ? onActive : undefined}
+                onCaret={block.id === activeId ? onCaret : undefined}
               />
             </div>
           </div>

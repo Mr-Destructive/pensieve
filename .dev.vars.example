@@ -1,0 +1,5 @@
+# Copy to .dev.vars for `wrangler dev`. `turso dev` serves a local libSQL on :8091.
+TURSO_DATABASE_URL=http://127.0.0.1:8091
+TURSO_AUTH_TOKEN=
+# Local only: no sign-up/login throttling (tests create many accounts).
+RATE_LIMITS=off

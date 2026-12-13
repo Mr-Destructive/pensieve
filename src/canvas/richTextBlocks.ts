@@ -1,7 +1,8 @@
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { JSONContent } from "@tiptap/core";
 
-export const RICHTEXT_KIND = "richtext";
+export { RICHTEXT_KIND } from "../lib/canvasNote";
+import { RICHTEXT_KIND } from "../lib/canvasNote";
 
 export type RichTextBlock = {
   id: string;

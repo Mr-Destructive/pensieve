@@ -5,5 +5,5 @@
     "lib": ["ES2022"],
     "noEmit": true
   },
-  "include": ["src", "../src/lib/slug.ts"]
+  "include": ["src"]
 }

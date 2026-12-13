@@ -1,14 +1,11 @@
-import type { Envelope } from "../crypto/envelope";
+import type { Sealed } from "../crypto/vault";
 
 /**
- * Client for the Drawkey control plane.
- *
- * The server is treated as untrusted: it hands back ciphertext, and every
- * value it returns is validated before it is used. A hostile or buggy server
- * must not be able to crash the app or trick it into trusting plaintext.
+ * Client for the Pensieve API. Same origin in production (one Worker serves
+ * the app and the API); Vite proxies `/api` to `wrangler dev` locally.
  */
 
-const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "http://127.0.0.1:8787";
+const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
 export class ApiError extends Error {
   constructor(
@@ -20,84 +17,76 @@ export class ApiError extends Error {
   }
 }
 
-/** The document changed under us; the caller should reload before retrying. */
-export class StaleRevisionError extends ApiError {
-  constructor() {
-    super("This document changed elsewhere.", 409);
-    this.name = "StaleRevisionError";
-  }
-}
+/** Offline or the server is unreachable: not an error worth alarming anyone. */
+export const isOffline = (error: unknown) => error instanceof ApiError && error.status === 0;
 
-export class NotAuthorisedError extends ApiError {
-  constructor() {
-    super("You do not have permission to write to this document.", 401);
-    this.name = "NotAuthorisedError";
-  }
-}
+async function request<T>(path: string, init: RequestInit & { token?: string } = {}): Promise<T> {
+  const headers: Record<string, string> = { ...(init.headers as Record<string, string> | undefined) };
+  if (init.body) headers["content-type"] = "application/json";
+  if (init.token) headers.authorization = `Bearer ${init.token}`;
 
-export type StoredDoc = {
-  slug: string;
-  envelope: Envelope;
-  revision: number;
-  updatedAt: number;
-};
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${BASE}${path}`, init);
+    response = await fetch(`${BASE}${path}`, { ...init, headers });
   } catch {
-    throw new ApiError("Could not reach the server. Are the API and this app both running?", 0);
+    throw new ApiError("You're offline. Changes are saved on this device and will sync later.", 0);
   }
 
   let body: unknown = null;
   try {
     body = await response.json();
   } catch {
-    // A non-JSON body is a server fault; fall through to the status check.
+    /* non-JSON: handled by status below */
   }
-
   if (!response.ok) {
-    const message =
-      typeof (body as { error?: unknown })?.error === "string"
-        ? (body as { error: string }).error
-        : `Request failed (${response.status}).`;
-
-    if (response.status === 401) throw new NotAuthorisedError();
-    if (response.status === 409 && message.toLowerCase().includes("changed")) {
-      throw new StaleRevisionError();
-    }
-    throw new ApiError(message, response.status);
+    const message = (body as { error?: unknown })?.error;
+    throw new ApiError(typeof message === "string" ? message : `Request failed (${response.status}).`, response.status);
   }
-
   return body as T;
 }
 
-const jsonInit = (method: string, body: unknown, extra: RequestInit = {}): RequestInit => ({
-  method,
-  headers: { "content-type": "application/json", ...(extra.headers ?? {}) },
-  body: JSON.stringify(body),
-  ...extra,
-});
+const deviceName = (): string => {
+  const ua = navigator.userAgent;
+  const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : /Mac/.test(ua) ? "macOS" : /Win/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "Device";
+  const browser = /Firefox/.test(ua) ? "Firefox" : /Edg\//.test(ua) ? "Edge" : /Chrome/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "Browser";
+  return `${browser} on ${os}`;
+};
 
-export function createDoc(slug: string, envelope: Envelope, writeSecretHash: string): Promise<{ slug: string; revision: number }> {
-  return request("/api/docs", jsonInit("POST", { slug, envelope, writeSecretHash }));
-}
+export const api = {
+  register: (username: string, authKey: string, wrappedVaultKey: Sealed) =>
+    request<{ token: string; username: string }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ username, authKey, wrappedVaultKey, device: deviceName() }),
+    }),
 
-export function readDoc(slug: string): Promise<StoredDoc> {
-  return request(`/api/docs/${encodeURIComponent(slug)}`);
-}
+  login: (username: string, authKey: string) =>
+    request<{ token: string; username: string; wrappedVaultKey: Sealed }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, authKey, device: deviceName() }),
+    }),
 
-export function updateDoc(
-  slug: string,
-  envelope: Envelope,
-  baseRevision: number,
-  writeToken: string,
-): Promise<{ slug: string; revision: number }> {
-  return request(
-    `/api/docs/${encodeURIComponent(slug)}`,
-    jsonInit("PUT", { envelope, baseRevision }, { headers: { authorization: `Bearer ${writeToken}` } }),
-  );
-}
+  logout: (token: string) => request<{ ok: true }>("/api/auth/logout", { method: "POST", token }),
 
-export const apiBase = BASE;
+  pull: (token: string, since: number) =>
+    request<{
+      items: { id: string; kind: string; blob: string; deleted: boolean; seq: number; updatedAt: number }[];
+      cursor: number;
+      more: boolean;
+    }>(`/api/sync?since=${since}`, { token }),
+
+  putShare: (token: string, id: string, data: Sealed, kdf: { salt: string; iterations: number } | null) =>
+    request<{ ok: true; updatedAt: number }>(`/api/shares/${id}`, { method: "PUT", token, body: JSON.stringify({ data, kdf }) }),
+
+  deleteShare: (token: string, id: string) => request<{ ok: true }>(`/api/shares/${id}`, { method: "DELETE", token }),
+
+  getShare: (id: string) =>
+    request<{ data: Sealed; kdf: { salt: string; iterations: number } | null; updatedAt: number }>(`/api/shares/${id}`),
+
+  push: (token: string, items: { id: string; kind: string; blob: string; deleted: boolean; baseSeq: number }[]) =>
+    request<{
+      results: (
+        | { id: string; status: "ok"; seq: number }
+        | { id: string; status: "conflict"; current: { seq: number; blob: string; deleted: boolean; kind: string } | null }
+      )[];
+    }>("/api/sync/push", { method: "POST", token, body: JSON.stringify({ items }) }),
+};
