@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { loadAll, putItems, type StoredItem } from "./localdb";
+import { deleteItems, loadAll, putItems, type StoredItem } from "./localdb";
 import {
   SETTINGS_ID,
   defaultSettings,
@@ -127,6 +127,16 @@ class VaultStore {
     const current = this.records.get(id)?.item;
     if (!current || current.deleted) return;
     this.put({ ...current, deleted: true });
+  }
+
+  /** Forget items on this device only (no tombstone, nothing is synced). */
+  dropLocal(ids: string[]) {
+    for (const id of ids) {
+      this.records.delete(id);
+      this.pendingPersist.delete(id);
+    }
+    void deleteItems(ids);
+    this.emit();
   }
 
   /** Writes from sync. Not stamped and not re-queued. */

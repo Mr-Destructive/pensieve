@@ -8,7 +8,7 @@ Pour your thoughts in. Write like a book, sketch in the margins. A local-first n
 - **Writing like a document.** A new note opens with the caret already in a text block. Click anywhere in the text to write there, or drag a block to move it. Double-click empty canvas to start a new block. While writing you get a floating formatting toolbar, the `/` block menu, `[[links]]` (they survive renames), to-dos, quotes, code and pasted images. The canvas follows the caret as you write, like a scrolling page.
 - **Rich embeds.** Paste a link on an empty line (or straight onto the canvas) and it becomes a card: YouTube, Vimeo, Loom, Spotify, Figma and CodePen players, posts from X, and a bookmark card (title, description, image) for any other site. Image links become images. `/embed` does the same from the menu. Players stay a still preview until you press play, and use YouTube's privacy mode. Previews are fetched once by the Worker (`/api/unfurl`, which refuses private addresses) and stored inside the encrypted note, so they work offline and don't ping YouTube or X every time you open the note. In Markdown they export Obsidian-style as `![title](url)`.
 - **Zen while writing.** Click into text and the sidebar slides away, the top bar and drawing tools fade out, and the words stay exactly where they were on screen. While you type, even the formatting bar hides; move the mouse and it's back. Stop writing and everything returns. On by default; Settings → General turns it off.
-- **Sharing.** **Share** on a note makes a read-only link, optionally with a password. The shared copy is encrypted in your browser with a key that lives only in the link's `#fragment` (never sent to a server), mixed with the password if you set one. The server stores ciphertext and can't read shares. Shares re-publish as you edit, links to your other notes become plain text, and **Stop sharing** deletes the copy. Sharing needs an account (the copy lives on your server).
+- **Sharing, no account needed.** **Share** on a note makes a read-only link, optionally with a password. The shared copy is encrypted in your browser with a key that lives only in the link's `#fragment` (never sent to a server), mixed with the password if you set one. The server stores ciphertext and can't read shares. Shares re-publish as you edit, links to your other notes become plain text, and **Stop sharing** deletes the copy. The device that made a link holds a random manage key (kept inside your encrypted vault, the server keeps only its hash), which is what lets it update or stop the link without an account. Links made by an older signed-in version keep working through that account.
 - **Distraction-free.** Focus mode (`Ctrl/⌘ Shift F`, or the corner-arrows button) hides the sidebar and fades the top bar and drawing tools until you reach for them. While you write in a block, the drawing tools step back on their own. A quiet status line shows word count, reading time and backlinks.
 - **Typography.** Literata (serif), Inter (sans) or JetBrains Mono for writing, in three sizes (Settings → General). Fonts ship with the app, so text lines up with drawings the same way on every device.
 - **Sketches.** **Sketch** opens a blank canvas with the pen already selected, for brain dumps.
@@ -20,9 +20,9 @@ Pour your thoughts in. Write like a book, sketch in the margins. A local-first n
 - **Local backups.** Automatic snapshots in the browser, a backup folder on disk (Chrome/Edge: a dated zip plus a live Markdown mirror of every note's text, with its drawing as `.excalidraw`), download/restore a .zip, and Markdown import.
 - **Offline first, mobile web.** Everything saves to IndexedDB first. On phones the sidebar becomes a drawer, you draw with a finger or stylus, and it installs as a PWA.
 
-## Sign-in and security
+## Accounts and security
 
-You get one username and one master password. You sign in once per device, and after that the device stays signed in. There's no e-mail, no verification links and no password-reset flow.
+Nothing needs an account: the app opens straight onto notes on this device, and so does sharing. An account is optional, for syncing your notes to other devices. When you do want one, you get one username and one master password. You sign in once per device, and after that the device stays signed in. There's no e-mail, no verification links and no password-reset flow.
 
 The scheme borrows LessPass's idea that nothing secret needs to be stored, because the same inputs always derive the same keys. Strictly, LessPass is a password *generator*, not an auth system, so Pensieve uses it like this:
 
@@ -48,7 +48,7 @@ npm install --legacy-peer-deps
 npm run dev:all        # turso dev (:8091) + wrangler dev API (:8790) + Vite (:5173)
 ```
 
-Open http://localhost:5173. To skip the server entirely, choose "Use on this device only". You can turn on sync later from Settings without losing anything.
+Open http://localhost:5173. No sign-up: you're writing on this device straight away. Turn on sync later from Settings → Account, without losing anything.
 
 ```sh
 npm test               # unit + API tests (real libSQL file DB)

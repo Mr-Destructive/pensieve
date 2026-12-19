@@ -66,6 +66,11 @@ export type NoteShare = {
   key: string;
   /** Present when a password is also required. The password itself is never stored. */
   kdf?: { salt: string; iterations: number };
+  /**
+   * Lets this vault update or stop the share without an account. Absent on
+   * shares made by an account before anonymous sharing (those use the account).
+   */
+  manage?: string;
   createdAt: number;
 };
 

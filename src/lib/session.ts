@@ -8,9 +8,11 @@ import { sync } from "./sync";
 /**
  * Who is using this device, and how.
  *
- * Signing in happens once per device. Afterwards the session token and the
- * (non-extractable) vault key live in IndexedDB, so reopening the app goes
- * straight to your notes -- no password prompt, no "you were logged out".
+ * Everyone starts anonymous: a local vault on this device, no sign-up. An
+ * account is optional, for syncing to other devices. Signing in happens once
+ * per device. Afterwards the session token and the (non-extractable) vault key
+ * live in IndexedDB, so reopening the app goes straight to your notes -- no
+ * password prompt, no "you were logged out".
  */
 
 type State = { ready: boolean; session: SessionRecord | null };
@@ -46,7 +48,7 @@ export async function restoreSession(): Promise<void> {
   const session = await getMeta<SessionRecord>("session");
   await store.load();
   if (!session) {
-    set({ ready: true, session: null });
+    await startLocal();
     return;
   }
   await activate(session);
@@ -68,6 +70,20 @@ export async function signUp(username: string, masterPassword: string): Promise<
   await activate({ mode: "synced", username: name, token, vaultKey });
 }
 
+/**
+ * A device that has only the welcome pack (and nothing edited) signing in to an
+ * existing account: drop the pack, so the account's notes don't arrive
+ * alongside a second copy of the starter templates and welcome note.
+ */
+async function dropUntouchedStarter(): Promise<void> {
+  const starter = await getMeta<Record<string, number>>("starter");
+  if (!starter) return;
+  const records = store.allRecords();
+  const untouched = records.length === Object.keys(starter).length && records.every((r) => starter[r.id] === r.item.updatedAt);
+  if (untouched) store.dropLocal(records.map((r) => r.id));
+  await deleteMeta("starter");
+}
+
 export async function signIn(username: string, masterPassword: string): Promise<void> {
   const name = normaliseUsername(username);
   const { authKey, wrapKey } = await deriveAccountKeys(name, masterPassword);
@@ -77,14 +93,18 @@ export async function signIn(username: string, masterPassword: string): Promise<
     // Same account coming back after a revoked session: keep sync state.
     await deleteMeta("reconnect");
   } else {
-    // Local-mode notes merge into the account rather than being discarded.
+    // Notes made on this device merge into the account rather than being discarded.
+    await dropUntouchedStarter();
     store.markAllForUpload();
     await setMeta("cursor", 0);
   }
   await activate({ mode: "synced", username: name, token: result.token, vaultKey });
 }
 
-/** Signs out and wipes this device's copy. The server copy is untouched. */
+/**
+ * Signs out and wipes this device's copy. The server copy is untouched. The
+ * device goes back to an anonymous local vault (seeded by the app shell).
+ */
 export async function signOut(): Promise<void> {
   const session = state.session;
   sync.stop();
@@ -96,7 +116,7 @@ export async function signOut(): Promise<void> {
   await wipeVault();
   await deleteMeta("session");
   store.reset();
-  set({ ready: true, session: null });
+  await startLocal();
 }
 
 sync.onUnauthorized = () => {

@@ -19,7 +19,7 @@ import {
   writeFolderBackup,
 } from "../lib/backup";
 import { createTemplate, updateSettings } from "./actions";
-import { AuthForm } from "./AuthScreen";
+import { AuthForm } from "./AuthForm";
 import { BackgroundControls, ThemeSwitch } from "./AppearancePicker";
 import { confirmAction, toast } from "./dialogs";
 import { Icon } from "./icons";

@@ -59,18 +59,9 @@ try {
   await a.setViewport({ width: 1440, height: 900 });
   await a.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
   await a.goto(URL, { waitUntil: "networkidle0" });
-  await a.waitForSelector(".auth-card");
-  await a.screenshot({ path: `${SHOTS}/01-auth.png` });
-
-  await clickText(a, ".segmented button", "Create account");
-  await a.type('input[name="username"]', user);
-  await a.type('input[name="password"]', pass);
-  const pw = await a.$$('input[type="password"]');
-  await pw[1].type(pass);
-  await a.click(".check input");
-  await clickText(a, "button[type=submit]", "Create account");
   await a.waitForSelector(".sidebar", { timeout: 15000 });
-  check("sign up lands in the workspace", true);
+  check("opens straight into a workspace, no sign-up", !(await a.$(".auth-card")));
+  await a.screenshot({ path: `${SHOTS}/01-anonymous.png` });
   await waitFor(a, () => !!window.__drawkey);
 
   const seeded = await a.evaluate(() => ({
@@ -80,6 +71,37 @@ try {
   }));
   check("first run seeds templates, folders and a welcome note", seeded.templates === 4 && seeded.welcome && seeded.folders.join() === "Journal,Projects", JSON.stringify(seeded));
   await a.screenshot({ path: `${SHOTS}/02-home.png` });
+
+  // Anonymous sharing: no account, and the link can be stopped from this device.
+  const starterId = await a.evaluate(() => window.__drawkey.store.notes().find((n) => n.title === "Welcome to Pensieve").id);
+  await a.evaluate((id) => history.pushState(null, "", `/n/${id}`) || dispatchEvent(new PopStateEvent("popstate")), starterId);
+  await a.waitForSelector(".share-btn");
+  await a.click(".share-btn");
+  await a.waitForSelector(".share-modal");
+  await clickText(a, ".share-modal button", "Create link");
+  await a.waitForSelector(".share-link", { timeout: 15000 });
+  const anonUrl = await a.$eval(".share-link", (i) => i.value);
+  const shareStatus = (url) => a.evaluate(async (u) => (await fetch(`/api/shares/${u.split("/s/")[1].split("#")[0]}`)).status, url);
+  check("sharing works without an account", /\/s\/[A-Za-z0-9_-]{16,40}#[A-Za-z0-9_-]{40,}$/.test(anonUrl) && (await shareStatus(anonUrl)) === 200, anonUrl);
+  await clickText(a, ".share-modal button", "Stop sharing");
+  await waitFor(a, () => !document.querySelector(".share-link"), undefined, 15000);
+  await clickText(a, ".share-modal button", "Cancel");
+  check("stopping an anonymous share removes it from the server", (await shareStatus(anonUrl)) === 404);
+
+  // Optional: sign up from Settings → Account to sync.
+  await a.evaluate(() => {
+    history.pushState(null, "", "/settings/account");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await a.waitForSelector(".auth-inline form", { timeout: 10000 });
+  await a.type('.auth-inline input[name="username"]', user);
+  await a.type('.auth-inline input[name="password"]', pass);
+  const pw = await a.$$('.auth-inline input[type="password"]');
+  await pw[1].type(pass);
+  await a.click(".auth-inline .check input");
+  await clickText(a, ".auth-inline button[type=submit]", "Create account");
+  await waitFor(a, (u) => !!document.querySelector(".sidebar")?.textContent.includes(u), user, 15000);
+  check("signing up later from Settings turns sync on", true);
 
   const blocksOf = (note) =>
     (note?.scene?.elements ?? []).filter((e) => !e.isDeleted && e.customData?.kind === "richtext");
@@ -439,7 +461,7 @@ try {
   // Stays signed in across reloads.
   await a.reload({ waitUntil: "networkidle0" });
   await a.waitForSelector(".sidebar", { timeout: 10000 });
-  check("reload keeps you signed in (no password prompt)", !(await a.$(".auth-card")));
+  check("reload keeps you signed in (no password prompt)", !(await a.$(".auth-card")) && (await a.$eval(".sidebar", (e) => e.textContent)).includes(user));
 
   /* ------------------------------------------------------------ device B */
   const ctxB = await browser.createBrowserContext();
@@ -447,10 +469,16 @@ try {
   watch(b, "B");
   await b.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
   await b.goto(URL, { waitUntil: "networkidle0" });
-  await b.waitForSelector(".auth-card");
-  await b.type('input[name="username"]', user.toUpperCase());
-  await b.type('input[name="password"]', pass);
-  await clickText(b, "button[type=submit]", "Sign in");
+  await b.waitForSelector(".sidebar", { timeout: 15000 });
+  await b.evaluate(() => {
+    history.pushState(null, "", "/settings/account");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await b.waitForSelector(".auth-inline form", { timeout: 10000 });
+  await clickText(b, ".auth-inline .segmented button", "Sign in");
+  await b.type('.auth-inline input[name="username"]', user.toUpperCase());
+  await b.type('.auth-inline input[name="password"]', pass);
+  await clickText(b, ".auth-inline button[type=submit]", "Sign in");
   await b.waitForSelector(".main", { timeout: 15000 });
   await waitFor(b, () => !!window.__drawkey);
   await waitFor(b, () => window.__drawkey.store.notes().some((n) => n.title === "Chapter One"), undefined, 15000);

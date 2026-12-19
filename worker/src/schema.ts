@@ -54,9 +54,15 @@ CREATE INDEX IF NOT EXISTS items_user_seq ON items (user_id, seq);
 -- device with a key that lives only in the share link's #fragment (which
 -- browsers never send to the server), optionally combined with a password.
 -- The server can't read shares either; it only serves the ciphertext.
+--
+-- Anyone can create a share, with no account. The device that creates it
+-- gets a random manage key; only its SHA-256 is stored here, and that key is
+-- what allows updating or deleting the share later. Shares made by an
+-- account (before anonymous sharing) have a user_id and no manage_hash.
 CREATE TABLE IF NOT EXISTS shares (
   id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  manage_hash TEXT,
   blob TEXT NOT NULL,
   -- {"salt": "...", "iterations": N} when a password is required, else NULL.
   kdf TEXT,

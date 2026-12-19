@@ -73,6 +73,13 @@ export async function putItems(records: StoredItem[]): Promise<void> {
   await Promise.all([...puts, tx.done]);
 }
 
+/** Forget items on this device. They are not tombstoned: they never reached the server. */
+export async function deleteItems(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const tx = (await db()).transaction("items", "readwrite");
+  await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);
+}
+
 export async function getMeta<T>(key: string): Promise<T | undefined> {
   return (await (await db()).get("meta", key)) as T | undefined;
 }

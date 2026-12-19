@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { generatePassphrase, passwordStrength, WrongPasswordError } from "../crypto/vault";
 import { ApiError } from "../lib/api";
-import { signIn, signUp, startLocal } from "../lib/session";
+import { signIn, signUp } from "../lib/session";
 import { seedVault } from "./actions";
-import { Logo } from "./icons";
 
 /**
- * One username + one master password, once per device. No e-mail, no
- * verification links, no reset flow to get stuck in -- and afterwards the
- * device simply stays signed in.
+ * Optional account for sync: one username + one master password, once per
+ * device. No e-mail, no verification links, no reset flow to get stuck in --
+ * and afterwards the device simply stays signed in. Used from Settings →
+ * Account; the app itself opens without it.
  */
 
 export function AuthForm({ initialMode = "signin", onDone }: { initialMode?: "signin" | "signup"; onDone?: () => void }) {
@@ -138,53 +138,5 @@ export function AuthForm({ initialMode = "signin", onDone }: { initialMode?: "si
         {busy ? "Unlocking…" : mode === "signup" ? "Create account" : "Sign in"}
       </button>
     </form>
-  );
-}
-
-export function AuthScreen() {
-  const [busy, setBusy] = useState(false);
-  return (
-    <div className="auth">
-      <div className="auth-card">
-        <div className="auth-brand">
-          <Logo size={44} />
-          <div>
-            <h1>Pensieve</h1>
-            <p>Pour your thoughts in. Write like a book, sketch in the margins.</p>
-          </div>
-        </div>
-
-        <AuthForm />
-
-        <div className="auth-divider">
-          <span>or</span>
-        </div>
-        <button
-          type="button"
-          className="btn btn-block"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await startLocal();
-            seedVault();
-          }}
-        >
-          Use on this device only
-        </button>
-        <p className="auth-small">You can turn on sync later from Settings without losing anything.</p>
-
-        <ul className="auth-points">
-          <li>
-            <strong>Sign in once.</strong> This device stays signed in — no expiring sessions.
-          </li>
-          <li>
-            <strong>End-to-end encrypted.</strong> Your master password never leaves this browser; the server stores only ciphertext.
-          </li>
-          <li>
-            <strong>Offline first.</strong> Everything saves on your device instantly and syncs when you're online.
-          </li>
-        </ul>
-      </div>
-    </div>
   );
 }

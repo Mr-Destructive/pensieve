@@ -1,19 +1,22 @@
 import { strFromU8, strToU8, unzlibSync, zlibSync } from "fflate";
 import type { JSONContent } from "@tiptap/core";
 import type { Sealed } from "../crypto/vault";
-import { api } from "./api";
+import { api, type ShareAuth } from "./api";
 import type { Note, NoteShare, Scene } from "./model";
 import { currentSession } from "./session";
 import { store } from "./store";
 
 /**
- * Sharing a note: an encrypted copy anyone with the link can open.
+ * Sharing a note: an encrypted copy anyone with the link can open. No account
+ * needed to share.
  *
  *   link = https://<host>/s/<id>#<secret>
  *
  * - The secret is 32 random bytes in the URL #fragment. Browsers never send
  *   the fragment to a server, so the Worker (and Turso) only ever see
  *   ciphertext -- same as your private notes.
+ * - Changing or stopping a share needs its manage key, kept in this note
+ *   (inside your encrypted vault). The server keeps only a hash of it.
  * - With a password, the key also needs PBKDF2(password): someone holding
  *   only the link can't open it, and someone holding only the database
  *   can't either (they'd need the link's secret *and* the password).
@@ -89,23 +92,34 @@ export function shareSnapshot(note: Note): SharedNote {
 
 export const shareLink = (share: NoteShare) => `${location.origin}/s/${share.id}#${share.secret}`;
 
-function token(): string {
+/** How this vault proves it may change a share. Shares from before anonymous sharing use the account. */
+function shareAuth(share: NoteShare): ShareAuth {
+  if (share.manage) return { manage: share.manage };
   const s = currentSession();
-  if (s?.mode !== "synced") throw new Error("Sharing needs an account: turn on sync in Settings → Account first.");
-  return s.token;
+  if (s?.mode !== "synced") throw new Error("This link was made from an account: sign in (Settings → Account) to change it.");
+  return { token: s.token };
 }
 
 /** Start sharing (or change the password). Returns the link. */
 export async function shareNote(noteId: string, password?: string): Promise<string> {
   const note = store.get<Note>(noteId);
   if (!note) throw new Error("Note not found.");
-  const t = token();
   const id = note.share?.id ?? b64url(random(16));
   const secret = note.share?.secret ?? b64url(random(32));
+  // A brand-new share gets a manage key; an older account share keeps its account auth.
+  const manage = note.share?.manage ?? (note.share ? undefined : b64url(random(32)));
+  const auth: ShareAuth = manage ? { manage } : shareAuth(note.share!);
   const kdf = password ? { salt: b64url(random(16)), iterations: ITERATIONS } : undefined;
   const raw = await deriveShareKey(fromB64url(secret), password, kdf);
-  await api.putShare(t, id, await seal(raw, id, shareSnapshot(note)), kdf ?? null);
-  const share: NoteShare = { id, secret, key: b64url(raw), kdf, createdAt: note.share?.createdAt ?? Date.now() };
+  await api.putShare(id, await seal(raw, id, shareSnapshot(note)), kdf ?? null, auth);
+  const share: NoteShare = {
+    id,
+    secret,
+    key: b64url(raw),
+    kdf,
+    createdAt: note.share?.createdAt ?? Date.now(),
+    ...(manage ? { manage } : {}),
+  };
   store.update<Note>(noteId, { share });
   return shareLink(share);
 }
@@ -113,7 +127,7 @@ export async function shareNote(noteId: string, password?: string): Promise<stri
 export async function stopSharing(noteId: string): Promise<void> {
   const note = store.get<Note>(noteId);
   if (!note?.share) return;
-  await api.deleteShare(token(), note.share.id);
+  await api.deleteShare(note.share.id, shareAuth(note.share));
   store.update<Note>(noteId, { share: undefined });
 }
 
@@ -122,7 +136,7 @@ const pending = new Map<string, number>();
 const published = new Map<string, number>();
 
 export function scheduleShareRefresh(note: Note) {
-  if (!note.share || currentSession()?.mode !== "synced") return;
+  if (!note.share) return;
   if ((published.get(note.id) ?? 0) >= note.updatedAt) return;
   window.clearTimeout(pending.get(note.id));
   pending.set(
@@ -132,7 +146,7 @@ export function scheduleShareRefresh(note: Note) {
       const latest = store.get<Note>(note.id);
       if (!latest?.share) return;
       try {
-        await api.putShare(token(), latest.share.id, await seal(fromB64url(latest.share.key), latest.share.id, shareSnapshot(latest)), latest.share.kdf ?? null);
+        await api.putShare(latest.share.id, await seal(fromB64url(latest.share.key), latest.share.id, shareSnapshot(latest)), latest.share.kdf ?? null, shareAuth(latest.share));
         published.set(latest.id, latest.updatedAt);
       } catch {
         /* offline: the next edit tries again */

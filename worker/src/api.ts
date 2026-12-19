@@ -25,10 +25,36 @@ const SESSION_IDLE_MS = 365 * 24 * 60 * 60 * 1000;
 
 const schemaReady = new WeakMap<object, Promise<void>>();
 
+/**
+ * Shares used to require an owning user (NOT NULL user_id, no manage key).
+ * SQLite can't relax a column in place, so a database created before anonymous
+ * sharing is rebuilt once: same rows, same ids, the new columns added.
+ */
+async function migrateShares(db: Db): Promise<void> {
+  const cols = (await db.execute("PRAGMA table_info(shares)")).rows;
+  if (cols.some((c) => c.name === "manage_hash")) return;
+  const create = schemaStatements().find((s) => s.startsWith("CREATE TABLE IF NOT EXISTS shares "));
+  if (!create) throw new Error("shares table definition missing");
+  await db.batch(
+    [
+      "DROP INDEX IF EXISTS shares_user",
+      "ALTER TABLE shares RENAME TO shares_old",
+      create.replace("CREATE TABLE IF NOT EXISTS shares", "CREATE TABLE shares"),
+      "INSERT INTO shares (id, user_id, blob, kdf, created_at, updated_at) SELECT id, user_id, blob, kdf, created_at, updated_at FROM shares_old",
+      "DROP TABLE shares_old",
+      "CREATE INDEX IF NOT EXISTS shares_user ON shares (user_id)",
+    ],
+    "write",
+  );
+}
+
 async function ensureSchema(db: Db): Promise<void> {
   let ready = schemaReady.get(db);
   if (!ready) {
-    ready = db.batch(schemaStatements(), "write").then(() => undefined);
+    ready = db
+      .batch(schemaStatements(), "write")
+      .then(() => migrateShares(db))
+      .then(() => undefined);
     ready.catch(() => schemaReady.delete(db));
     schemaReady.set(db, ready);
   }
@@ -111,7 +137,10 @@ export type ApiOptions = {
 };
 
 const SHARE_ID = /^[A-Za-z0-9_-]{16,40}$/;
+const MANAGE_KEY = /^[A-Za-z0-9_-]{32,64}$/;
+const MANAGE_HEADER = "x-share-manage";
 const MAX_SHARE_BYTES = 8_000_000;
+const MAX_NEW_SHARES_PER_HOUR = 30;
 
 export function createApi(getDb: () => Db, options: ApiOptions = {}) {
   const limits = options.rateLimits ?? true;
@@ -309,8 +338,23 @@ export function createApi(getDb: () => Db, options: ApiOptions = {}) {
 
   /* ---------------------------------------------------------------- shares */
 
-  async function putShare(db: Db, request: Request, id: string): Promise<Response> {
+  /**
+   * Who may change a share. Anyone holding its manage key (sent in the
+   * x-share-manage header) may, with no account. Shares made by an account
+   * before anonymous sharing still answer to that account's session.
+   */
+  async function shareWriter(db: Db, request: Request): Promise<{ userId: string | null; manageHash: string | null }> {
+    const manage = request.headers.get(MANAGE_HEADER)?.trim() ?? "";
+    if (manage) {
+      if (!MANAGE_KEY.test(manage)) throw new HttpError(400, "Malformed share key.");
+      return { userId: null, manageHash: await sha256Hex(manage) };
+    }
     const { userId } = await authenticate(db, request);
+    return { userId, manageHash: null };
+  }
+
+  async function putShare(db: Db, request: Request, id: string, ip: string): Promise<Response> {
+    const writer = await shareWriter(db, request);
     const text = await request.text();
     if (text.length > MAX_SHARE_BYTES) throw new HttpError(413, "That note is too large to share (images make it big).");
     let body: { data?: unknown; kdf?: unknown };
@@ -326,19 +370,48 @@ export function createApi(getDb: () => Db, options: ApiOptions = {}) {
       throw new HttpError(400, "Malformed share password settings.");
     }
     const now = Date.now();
+    if (writer.manageHash && limits) {
+      // Creating a share anonymously is the only thing that can grow the table
+      // without an account, so it is throttled per network. Edits are not.
+      const exists = (await db.execute({ sql: "SELECT 1 FROM shares WHERE id = ?", args: [id] })).rows.length > 0;
+      if (!exists && !(await underLimit(db, `share-new:${ip}`, MAX_NEW_SHARES_PER_HOUR, 3600))) {
+        throw new HttpError(429, "Too many new links from this network. Try again later.");
+      }
+    }
+    // Insert, or update only when this writer holds the share: by manage key
+    // for anonymous shares, by owner for account shares. Never by one for the other.
     const result = await db.execute({
-      sql: `INSERT INTO shares (id, user_id, blob, kdf, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+      sql: `INSERT INTO shares (id, user_id, manage_hash, blob, kdf, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET blob = excluded.blob, kdf = excluded.kdf, updated_at = excluded.updated_at
-            WHERE shares.user_id = excluded.user_id`,
-      args: [id, userId, JSON.stringify({ iv: data.iv, data: data.data }), kdf ? JSON.stringify({ salt: kdf.salt, iterations: kdf.iterations }) : null, now, now],
+            WHERE (shares.manage_hash IS NOT NULL AND shares.manage_hash = excluded.manage_hash)
+               OR (shares.manage_hash IS NULL AND shares.user_id IS ?)`,
+      args: [
+        id,
+        writer.userId,
+        writer.manageHash,
+        JSON.stringify({ iv: data.iv, data: data.data }),
+        kdf ? JSON.stringify({ salt: kdf.salt, iterations: kdf.iterations }) : null,
+        now,
+        now,
+        writer.userId,
+      ],
     });
-    if (result.rowsAffected === 0) throw new HttpError(403, "That share belongs to someone else.");
+    if (result.rowsAffected === 0) throw new HttpError(403, "You can't change this share from here.");
     return json(200, { ok: true, updatedAt: now });
   }
 
   async function deleteShare(db: Db, request: Request, id: string): Promise<Response> {
-    const { userId } = await authenticate(db, request);
-    await db.execute({ sql: "DELETE FROM shares WHERE id = ? AND user_id = ?", args: [id, userId] });
+    const writer = await shareWriter(db, request);
+    const result = await db.execute({
+      sql: `DELETE FROM shares WHERE id = ? AND ((manage_hash IS NOT NULL AND manage_hash = ?) OR (manage_hash IS NULL AND user_id IS ?))`,
+      args: [id, writer.manageHash, writer.userId],
+    });
+    if (result.rowsAffected === 0) {
+      // Gone already is fine. Still there means the key was wrong: say so,
+      // so the device doesn't forget a link that is still live.
+      const exists = (await db.execute({ sql: "SELECT 1 FROM shares WHERE id = ?", args: [id] })).rows.length > 0;
+      if (exists) throw new HttpError(403, "You can't stop this share from here.");
+    }
     return json(200, { ok: true });
   }
 
@@ -362,7 +435,7 @@ export function createApi(getDb: () => Db, options: ApiOptions = {}) {
         const id = share[1];
         if (!SHARE_ID.test(id)) throw new HttpError(400, "Malformed share id.");
         if (request.method === "GET") return await getShare(db, id, ip);
-        if (request.method === "PUT") return await putShare(db, request, id);
+        if (request.method === "PUT") return await putShare(db, request, id, ip);
         if (request.method === "DELETE") return await deleteShare(db, request, id);
         throw new HttpError(405, "Method not allowed.");
       }

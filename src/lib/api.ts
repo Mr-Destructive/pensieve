@@ -52,6 +52,16 @@ const deviceName = (): string => {
   return `${browser} on ${os}`;
 };
 
+/**
+ * How to prove you may change a share: the manage key it was created with
+ * (no account needed), or, for shares made before anonymous sharing, the
+ * account's session token.
+ */
+export type ShareAuth = { manage: string } | { token: string };
+
+const shareAuthInit = (auth: ShareAuth): { token?: string; headers?: Record<string, string> } =>
+  "manage" in auth ? { headers: { "x-share-manage": auth.manage } } : { token: auth.token };
+
 export const api = {
   register: (username: string, authKey: string, wrappedVaultKey: Sealed) =>
     request<{ token: string; username: string }>("/api/auth/register", {
@@ -74,10 +84,10 @@ export const api = {
       more: boolean;
     }>(`/api/sync?since=${since}`, { token }),
 
-  putShare: (token: string, id: string, data: Sealed, kdf: { salt: string; iterations: number } | null) =>
-    request<{ ok: true; updatedAt: number }>(`/api/shares/${id}`, { method: "PUT", token, body: JSON.stringify({ data, kdf }) }),
+  putShare: (id: string, data: Sealed, kdf: { salt: string; iterations: number } | null, auth: ShareAuth) =>
+    request<{ ok: true; updatedAt: number }>(`/api/shares/${id}`, { method: "PUT", ...shareAuthInit(auth), body: JSON.stringify({ data, kdf }) }),
 
-  deleteShare: (token: string, id: string) => request<{ ok: true }>(`/api/shares/${id}`, { method: "DELETE", token }),
+  deleteShare: (id: string, auth: ShareAuth) => request<{ ok: true }>(`/api/shares/${id}`, { method: "DELETE", ...shareAuthInit(auth) }),
 
   getShare: (id: string) =>
     request<{ data: Sealed; kdf: { salt: string; iterations: number } | null; updatedAt: number }>(`/api/shares/${id}`),

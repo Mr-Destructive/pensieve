@@ -1,6 +1,7 @@
 import { applyTemplate, ensureDailyNote, isoDate, STARTER_TEMPLATES } from "../lib/daily";
 import { EMPTY_DOC, newId, SETTINGS_ID, type Folder, type Note, type NoteType, type Settings, type Template } from "../lib/model";
 import { navigate, notePath } from "../lib/router";
+import { setMeta } from "../lib/localdb";
 import { store } from "../lib/store";
 import { freshNotes, pageScene, sketchNotes, textBlock } from "../lib/canvasNote";
 import { autoSlug, slugPatch, slugify, uniqueSlug } from "../lib/links";
@@ -196,4 +197,7 @@ export function seedVault() {
       ],
     },
   });
+  // Record exactly what the starter pack looks like. Signing in to an existing
+  // account can then tell an untouched starter pack from notes the user made.
+  void setMeta("starter", Object.fromEntries(store.allRecords().map((r) => [r.id, r.item.updatedAt])));
 }
